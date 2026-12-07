@@ -1,3 +1,4 @@
+using System.Xml.Linq;
 using Core.Domain.Common;
 using NetArchTest.Rules;
 
@@ -15,10 +16,47 @@ public sealed class LayerBoundaryTests
                 "Npgsql",
                 "Microsoft.AspNetCore",
                 "Infrastructure.Persistence",
-                "Host.WebApp")
+                "Host.WebApp",
+                "Microsoft.VisualStudio.TestTools")
             .GetResult();
 
         Assert.True(result.IsSuccessful, string.Join(", ", result.FailingTypeNames ?? []));
+    }
+
+    [Fact]
+    public void CoreDomain_CompiledReferences_MustOnlyIncludeSystemRuntime()
+    {
+        var nonSystemRefs = typeof(BaseEntity).Assembly
+            .GetReferencedAssemblies()
+            .Select(a => a.Name!)
+            .Where(name => !name.StartsWith("System.", StringComparison.Ordinal) &&
+                           !string.Equals(name, "netstandard", StringComparison.Ordinal) &&
+                           !string.Equals(name, "mscorlib", StringComparison.Ordinal))
+            .ToList();
+
+        Assert.True(
+            nonSystemRefs.Count == 0,
+            $"Core.Domain must only reference System.* assemblies. Found: {string.Join(", ", nonSystemRefs)}");
+    }
+
+    [Fact]
+    public void CoreDomain_Csproj_MustHaveZeroNuGetOrProjectReferences()
+    {
+        var repoRoot = FindRepoRoot();
+        var csprojPath = Path.Combine(repoRoot, "src", "Core", "Core.Domain", "Core.Domain.csproj");
+        var doc = XDocument.Load(csprojPath);
+
+        var forbiddenPackages = doc.Descendants("PackageReference")
+            .Select(e => e.Attribute("Include")?.Value ?? "(unknown)")
+            .ToList();
+
+        var forbiddenProjects = doc.Descendants("ProjectReference")
+            .Select(e => e.Attribute("Include")?.Value ?? "(unknown)")
+            .ToList();
+
+        Assert.True(
+            forbiddenPackages.Count == 0 && forbiddenProjects.Count == 0,
+            $"Core.Domain.csproj must stay pure (0 NuGet/Project refs). Packages: [{string.Join(", ", forbiddenPackages)}], Projects: [{string.Join(", ", forbiddenProjects)}]");
     }
 
     [Fact]
@@ -44,5 +82,21 @@ public sealed class LayerBoundaryTests
             .GetResult();
 
         Assert.True(result.IsSuccessful, string.Join(", ", result.FailingTypeNames ?? []));
+    }
+
+    private static string FindRepoRoot()
+    {
+        var dir = new DirectoryInfo(AppContext.BaseDirectory);
+        while (dir is not null)
+        {
+            if (File.Exists(Path.Combine(dir.FullName, "EbayAutomation.slnx")))
+            {
+                return dir.FullName;
+            }
+
+            dir = dir.Parent;
+        }
+
+        throw new DirectoryNotFoundException("Could not locate repository root containing EbayAutomation.slnx.");
     }
 }
